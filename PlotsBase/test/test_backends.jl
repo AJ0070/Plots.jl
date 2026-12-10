@@ -386,6 +386,16 @@ end
     end
 end
 
+@testset "GR draws a text with a backslash it can't read as TeX as is (#4697)" begin
+    with(:gr) do
+        GRExt = Base.get_extension(PlotsBase, :GRExt)
+        width(s) = first(GRExt.gr_text_size(s))
+        @test width(raw"C:\test\test") > width(raw"C:\test") > 0
+        @test width(raw"\alpha in C:\temp") > 0
+        @test width(raw"\alpha") < width("alpha")
+    end
+end
+
 @testset "GR colors a surface by its clims (#3289)" begin
     with(:gr) do
         GRExt = Base.get_extension(PlotsBase, :GRExt)
