@@ -138,6 +138,7 @@ end
                 unitformat = (l, u) -> string(u, " is the unit of ", l),
             ),
         ) == "s is the unit of hello"
+        @test yguide(plot(args...; unitformat = (l, u) -> string(u, " is the unit of ", l))) == "s"
         @test yguide(plot(args...; kwargs..., unitformat = ", dear ")) == "hello, dear s"
         @test yguide(plot(args...; kwargs..., unitformat = (", dear ", " esq."))) ==
             "hello, dear s esq."
