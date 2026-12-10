@@ -422,6 +422,20 @@ end
     @test yguide(pl) == "s"
 end
 
+@testset "Quiver" begin
+    with(:gr) do
+        pl = quiver((1:3) * u"m", (1:3) * u"s"; quiver = (fill(50u"cm", 3), fill(1u"s", 3)))
+        @test maximum(filter(isfinite, xseries(pl))) == 3.5
+    end
+end
+
+@testset "UnicodePlots colorbar unit" begin
+    haskey(TEST_BACKENDS, :UnicodePlots) && with(:unicodeplots) do
+        x = (1:3)m
+        @test sprint(show, MIME("text/plain"), heatmap(x, x, x * x')) isa String
+    end
+end
+
 @testset "Aspect ratio" begin
     pl = plot((1:10)u"m", (1:10)u"dm"; aspect_ratio = :equal)
     savefig(pl, testfile) # Force a render, to make it evaluate aspect ratio
