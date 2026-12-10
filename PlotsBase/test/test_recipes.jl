@@ -138,6 +138,13 @@ end
     @test pl[1][2][:marker_z] == pl[1][2][:line_z] == 1:3
 end
 
+@testset "pie and colorbar of zeros or NaN" begin
+    with(:gr) do
+        @test all(s -> all(isfinite, s[:x]), pie(["a", "b"], [0, 0])[1].series_list)
+    end
+    @test PlotsBase.get_colorbar_ticks(heatmap(fill(NaN, 2, 2))[1]) == (Float64[], String[])
+end
+
 @testset "3D plot of a function of two variables" begin
     # a function draws as the matrix of its values does, #4628
     x = 0:0.5:1
