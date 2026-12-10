@@ -108,6 +108,9 @@ function _spread_per_point!(plotattributes, n, idx)
     return given
 end
 
+# a scatter series that draws only its series annotations
+_hide_markers!(plotattributes) = (plotattributes[:markersize] = plotattributes[:markerstrokewidth] = 0)
+
 @recipe function f(::Type{Val{:hline}}, x, y, z)  # COV_EXCL_LINE
     n = length(y)
     _spread_per_point!(plotattributes, n, repeat(1:n, inner = 3))
@@ -248,12 +251,15 @@ make_steps(t::Tuple, st, even) = Tuple(make_steps(ti, st, even) for ti in t)
     # handle fillrange
     plotattributes[:fillrange] = make_steps(plotattributes[:fillrange], :pre, false)
 
-    # the path comes first, so the secondary series for the markers takes its color
-    if plotattributes[:markershape] ≢ :none
+    # the path comes first, so the secondary series for the markers takes its color,
+    # it also takes the series annotations, which belong to the given points
+    if plotattributes[:markershape] ≢ :none || plotattributes[:series_annotations] ≢ nothing
         @series begin
             markershape := :none
+            series_annotations := nothing
             ()
         end
+        plotattributes[:markershape] ≡ :none && _hide_markers!(plotattributes)
         seriestype := :scatter
         x := x
         y := y
@@ -276,12 +282,15 @@ end
     # handle fillrange
     plotattributes[:fillrange] = make_steps(plotattributes[:fillrange], :post, true)
 
-    # the path comes first, so the secondary series for the markers takes its color
-    if plotattributes[:markershape] ≢ :none
+    # the path comes first, so the secondary series for the markers takes its color,
+    # it also takes the series annotations, which belong to the given points
+    if plotattributes[:markershape] ≢ :none || plotattributes[:series_annotations] ≢ nothing
         @series begin
             markershape := :none
+            series_annotations := nothing
             ()
         end
+        plotattributes[:markershape] ≡ :none && _hide_markers!(plotattributes)
         seriestype := :scatter
         x := x
         y := y
@@ -304,12 +313,15 @@ end
     # handle fillrange
     plotattributes[:fillrange] = make_steps(plotattributes[:fillrange], :post, false)
 
-    # the path comes first, so the secondary series for the markers takes its color
-    if plotattributes[:markershape] ≢ :none
+    # the path comes first, so the secondary series for the markers takes its color,
+    # it also takes the series annotations, which belong to the given points
+    if plotattributes[:markershape] ≢ :none || plotattributes[:series_annotations] ≢ nothing
         @series begin
             markershape := :none
+            series_annotations := nothing
             ()
         end
+        plotattributes[:markershape] ≡ :none && _hide_markers!(plotattributes)
         seriestype := :scatter
         x := x
         y := y
@@ -381,7 +393,21 @@ end
             ()
         end
         markershape := :none
+    elseif plotattributes[:series_annotations] ≢ nothing
+        # the annotations belong to the tips
+        @series begin
+            _hide_markers!(plotattributes)
+            seriestype := :scatter
+            x := x
+            y := y
+            if z ≢ nothing
+                z := z
+            end
+            primary := false
+            ()
+        end
     end
+    series_annotations := nothing
     _spread_per_point!(plotattributes, n, repeat(1:n, inner = 3))
     ()
 end

@@ -459,6 +459,14 @@ end
     end
 end
 
+@testset "GR leaves out markers of size 0" begin
+    with(:gr) do
+        circles(ms) = count("<circle", sprint(show, MIME("image/svg+xml"), scatter([1]; markersize = ms, framestyle = :none, legend = false)))
+        @test circles(0) == 0
+        @test circles(3) == 1
+    end
+end
+
 @testset "GR leaves out lines of width 0 (#1416)" begin
     with(:gr) do
         lines(pl) = count("<polyline", sprint(show, MIME("image/svg+xml"), pl))
