@@ -52,6 +52,7 @@
 - PGFPlotsX backend: `fillstyle` hatches bars, shapes, `fillrange` and ribbons with a TikZ pattern in the fill color (#5742)
 
 ### Fixed
+- Gaston backend: `colorbar_ticks` sets the ticks of the colorbar, which it ignored (#4658)
 - A layout such as `grid(1, 2)` can be given to several plots, where the ones after the first came out blank (#4579)
 - Plotly backend: images are drawn as an image trace, where they were a heatmap with a colorscale stop for each
   pixel, which was slow to draw (#5050)
