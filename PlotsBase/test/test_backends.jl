@@ -459,6 +459,16 @@ end
     end
 end
 
+@testset "GR saves a png of the given size (#2303)" begin
+    with(:gr) do
+        for (sz, dpi) in (((500, 500), 100), ((112, 400), 100), ((500, 500), 300))
+            fn = tempname() * ".png"
+            png(plot(1:2; size = sz, dpi), fn)
+            @test reverse(size(load(fn))) == sz .* dpi .÷ 100
+        end
+    end
+end
+
 @testset "GR leaves out lines of width 0 (#1416)" begin
     with(:gr) do
         lines(pl) = count("<polyline", sprint(show, MIME("image/svg+xml"), pl))
