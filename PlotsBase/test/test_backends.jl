@@ -132,6 +132,14 @@ end
     end
 end
 
+@testset "PythonPlot draws a 3d inset with a colorbar" begin
+    haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
+        pl = plot(1:3; inset = PlotsBase.bbox(0.5, 0.1, 0.4, 0.4))
+        surface!(pl, rand(3, 3); subplot = 2)
+        @test sprint(show, MIME("image/png"), pl) isa String
+    end
+end
+
 @testset "GR fills a ribbon with a gap in two parts (#2923)" begin
     with(:gr) do
         svg = sprint(show, MIME("image/svg+xml"), plot(1:5, 1:5; ribbon = [1, 1, NaN, 1, 1], legend = false))
