@@ -2,7 +2,12 @@ name: ci
 
 on:
   workflow_dispatch:
+    inputs:
+      pr:
+        description: number of a pull request to test, e.g. one which only changes the docs
+        type: number
   pull_request:
+    paths: ['**', '!docs/**', '!**.md', 'GraphRecipes/README.md']  # this one is read by a test
   push:
     branches: [v2]
 
@@ -56,6 +61,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.pr && format('refs/pull/{0}/merge', inputs.pr) || '' }}
 
       - name: setup ubuntu dependencies
         if: startsWith(matrix.os, 'ubuntu')
