@@ -165,6 +165,32 @@ with(:pgfplotsx) do
         @test leg["anchor"] == "north"
     end
 
+    @testset "Outer right legend has room of its own" begin
+        function room(; kw...)
+            pl = plot(rand(10, 4); layout = 4, label = "a very long legend label here", kw...)
+            PlotsBase.prepare_output(pl)
+            return PlotsBase.rightpad(pl[1]) / PlotsBase.px
+        end
+        for legend in (:outerright, :outertopright, :outerbottomright, (1.05, 0.5), (0, :outer))
+            # a long label gets a third of the subplot, the rest is left to the axis
+            @test room(; legend) ≈ 100
+        end
+        for legend in (:topright, :outerleft, (180, :outer), (45, :inner))
+            @test room(; legend) == 0
+        end
+        @test 20 < room(; legend = :outerright, label = "data") < 50
+        @test room(; legend = :outerright, label = "") == 0
+        # the axis keeps a part of a small subplot
+        @test room(; legend = :outerright, size = (300, 200)) ≈ 50
+        # also in columns of other widths, where pgfplots would fail on a negative one
+        for layout in (@layout([a; b c d]), @layout([a{0.2w} b]), @layout([[a b c] d; e f]))
+            pl = plot(rand(10, 6); layout, legend = :outerright, label = "a very long legend label here")
+            tex = sprint(show, MIME("application/x-tex"), pl)
+            widths = [parse(Float64, m[1]) for m in eachmatch(r" width=\{(-?[\d.]+)mm\}", tex)]
+            @test length(widths) == length(pl.subplots) && all(≥(30), widths)
+        end
+    end
+
     @testset "Surface with NaN" begin
         opts = only(filter(c -> c isa PGFPlotsX.Plot, first(get_pgf_axes(surface([1 NaN; 3 4]))).contents)).options
         @test opts["unbounded coords"] == "jump"
@@ -418,6 +444,19 @@ with(:pgfplotsx) do
         Θ = range(0, stop = 1.5π, length = 100)
         r = abs.(0.1 * randn(100) + sin.(3Θ))
         @test plot(Θ, r, proj = :polar, m = 2) isa PlotsBase.Plot
+
+        # a `polaraxis` has no log mode, the radii are transformed instead
+        pl = plot(Θ, exp.(Θ), proj = :polar, yscale = :log10)
+        tex = sprint(show, MIME("application/x-tex"), pl)
+        @test occursin("y coord trafo", tex)
+        @test !occursin("ymode", tex)
+        tex = sprint(show, MIME("application/x-tex"), plot(pl; ylims = (1, 100), yflip = true))
+        @test occursin("ymin={100", tex) && occursin("($(log(100)))-(\\pgfmathresult)", tex)
+        for lims in ((-1, 100), (0, 100))
+            pl = plot(Θ, exp.(Θ), proj = :polar, yscale = :log10, ylims = lims)
+            tex = sprint(show, MIME("application/x-tex"), pl)
+            @test !occursin("Inf", tex) && !occursin("NaN", tex)
+        end
     end
 
     @testset "Drawing shapes" begin
@@ -969,6 +1008,11 @@ with(:pgfplotsx) do
             pl = plot((1:10) .^ 2, (1:10) .^ 2, xscale = :log10)
             PlotsBase.pdf(pl, fn)
             @test isfile(fn)
+
+            fn = tempname() * ".pdf"
+            pl = plot(0:6, exp10.(-8:2:4), proj = :polar, yscale = :log10)
+            PlotsBase.pdf(pl, fn)
+            @test isfile(fn)
         end
     end
 
@@ -1107,6 +1151,19 @@ end
         Y = [b for b in 0:0.5:1, a in 0:0.5:1]
         for f in (contour, contourf, contour3d)
             @test occursin(r"-1\.0\s+0\.5", sprint(show, MIME("application/x-tex"), f(X, Y, X .+ Y; levels = [-0.5])))
+        end
+    end
+end
+
+@testset "PGFPlotsX leaves a hole in contours at NaNs" begin
+    with(:pgfplotsx) do
+        z = [NaN 2 3; 2 3 4; 3 4 5]
+        for f in (contour, contourf, contour3d)
+            pl = f(z; levels = 1)
+            opts = only(filter(c -> c isa PGFPlotsX.Plot, first(get_pgf_axes(pl)).contents)).options
+            @test opts["unbounded coords"] == "jump"
+            # the level halfway between the finite extrema
+            f ≡ contourf || @test occursin(r"\s3\.5\s", sprint(show, MIME("application/x-tex"), pl))
         end
     end
 end
