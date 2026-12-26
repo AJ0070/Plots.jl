@@ -227,6 +227,26 @@ end
     end
 end
 
+@testset "PythonPlot rasterizes contours without a warning" begin
+    haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
+        warnings = PythonPlot.pyimport("warnings")
+        recorder = warnings.catch_warnings(record = true)
+        caught = recorder.__enter__()
+        try
+            warnings.simplefilter("always")
+            z = [i^2 + j^2 for i in -4:4, j in -4:4]
+            svg(f; kw...) = sprint(show, MIME("image/svg+xml"), f(z; colorbar = false, kw...))
+            for f in (contour, contour3d), kw in ((;), (fill = true,), (levels = [10],), (fill = true, levels = [10]))
+                @test occursin("<image", svg(f; rasterized = true, kw...))
+                @test !occursin("<image", svg(f; rasterized = false, kw...))
+            end
+            @test !any(w -> occursin("Rasterization", string(w.message)), caught)
+        finally
+            recorder.__exit__(nothing, nothing, nothing)
+        end
+    end
+end
+
 @testset "PythonPlot colorbar border takes the foreground color (#5030)" begin
     haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
         pl = heatmap(rand(3, 3); foreground_color = :red)
@@ -345,6 +365,20 @@ end
         colors = PythonPlot.pyconvert(Matrix{Float64}, first(pl[1][1][:serieshandle]).get_facecolor())
         @test size(colors, 1) == 16 && !allequal(eachrow(colors))
         @test show(IOBuffer(), MIME("image/png"), heatmap(["a" "b"; "b" "c"])) ≡ nothing
+    end
+end
+
+@testset "PythonPlot draws contours of scattered points (#2290)" begin
+    haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
+        x, y = [sin(3i) for i in 1:50], [cos(7i) for i in 1:50]
+        z = x .^ 2 .+ y .^ 2
+        z[5] = x[9] = NaN  # such points are left out
+        for f in (contour, contourf, contour3d)
+            pl = f(x, y, z; levels = [0.5, 1.0])
+            @test show(devnull, MIME("image/png"), pl) isa Nothing
+            @test PythonPlot.pyconvert(Vector{Float64}, first(pl[1][1][:serieshandle]).levels) == [0.5, 1.0]
+        end
+        @test show(devnull, MIME("image/png"), contourf(x, y, z; levels = [0.5])) isa Nothing
     end
 end
 
@@ -976,11 +1010,48 @@ end
         @test png(; fillalpha = fill(0.4, 2, 3), colorbar = false) == png(; fillalpha = 0.4, colorbar = false)
     end
     haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
-        pl = heatmap(z; interpolate = true, fillalpha = a)
-        show(IOBuffer(), MIME("image/png"), pl)
-        alpha = PythonPlot.pyconvert(Array, only(pl[1][1][:serieshandle]).get_alpha())
+        cells(x) = begin
+            pl = heatmap(x, 1:2, z; interpolate = true, fillalpha = a)
+            show(IOBuffer(), MIME("image/png"), pl)
+            only(pl[1][1][:serieshandle])
+        end
+        # an image, as the edges of translucent gouraud triangles show
+        image = cells(1:3)
+        @test PythonPlot.pyconvert(Tuple, image.get_extent()) == (0.5, 3.5, 0.5, 2.5)
+        @test PythonPlot.pyconvert(Array, image.get_alpha()) == a
+        # which only takes evenly spaced cells
+        alpha = PythonPlot.pyconvert(Array, cells([1, 2, 4]).get_alpha())
         @test size(alpha) == (5, 7)
         @test alpha[2, 2] == 1 && alpha[4, 6] == 0.2
+    end
+end
+
+@testset "GR takes an alpha in a heatmap with cells of uneven sizes" begin
+    with(:gr) do
+        z = [1.0 2 3; 4 5 6]
+        png_data(x; kw...) = sprint(show, MIME("image/png"), heatmap(x, 1:2, z; colorbar = false, kw...))
+        for (x, xscale) in (([1, 2, 4], :identity), (1:3, :log10))
+            @test png_data(x; xscale, fillalpha = 0.4) != png_data(x; xscale)
+            @test png_data(x; xscale, fillalpha = fill(0.4, 2, 3)) == png_data(x; xscale, fillalpha = 0.4)
+        end
+        samples = Base.get_extension(PlotsBase, :GRExt).gr_cell_samples
+        @test samples([0, 1, 3]; n = 6) == [1, 1, 2, 2, 2, 2]
+        @test samples([3, 1, 0]; n = 6) == [1, 1, 1, 1, 2, 2]
+        # the cells stay where the opaque ones are drawn
+        d, fn = [1, 2, 4, 8], tempname() * ".png"
+        for kw in (
+                (; xscale = :log10, yscale = :log10),
+                (; yscale = :ln, yflip = true, ylims = (1, 40)),
+                (; xscale = :log2, xflip = true, xlims = (0.5, 40)),
+                (; xflip = true, xlims = (0, 16)),
+            )
+            pixels = map((nothing, 0.999)) do fillalpha
+                png(heatmap(d, d, reshape(1:16, 4, 4); colorbar = false, fillalpha, kw...), fn)
+                FileIO.load(fn)
+            end
+            moved = count(((a, b),) -> abs(red(a) - red(b)) + abs(green(a) - green(b)) > 0.05, zip(pixels...))
+            @test moved < 0.01 * length(pixels[1])
+        end
     end
 end
 
@@ -1582,7 +1653,7 @@ end
 
 @testset "GR draws the next plot after one that threw while drawing" begin
     with(:gr) do
-        @test_throws ArgumentError sprint(show, MIME("image/svg+xml"), contour(1:3, 1:3, fill(NaN, 3, 3)))
+        @test_throws DomainError sprint(show, MIME("image/svg+xml"), heatmap([-1 -2; -3 -4]; colorbar_scale = :log10))
         @test occursin("<svg", sprint(show, MIME("image/svg+xml"), plot(1:3)))
     end
 end
@@ -1628,6 +1699,41 @@ end
         x, y = GRExt.gr_clip_polygon([0, 2, 2, 0, 0], [-1, -1, 5, 5, -1], pl[1])
         @test all(>(0), y) && minimum(y) < 1 && maximum(y) ≈ 5
         @test extrema(x) == (0, 2)
+    end
+end
+
+@testset "`lighting = false` draws a surface in the colors of its gradient (#4790)" begin
+    reds(pl) = (fn = tempname() * ".png"; png(pl, fn); filter(c -> red(c) > 0.5 && green(c) < 0.5, vec(load(fn))))
+    flat(x, y, z = (x, y) -> sin(x) * sin(y); kw...) = surface(x, y, z; color = cgrad([:red, :red]), colorbar = false, kw...)
+    r = -3:0.1:3
+    haskey(TEST_BACKENDS, :GR) && with(:gr) do
+        defaults = (0.2f0, 0.8f0, 0.7f0, 128.0f0)
+        reds(flat(r, r))  # the first image drawn differs in shading
+        shaded = reds(flat(r, r))
+        @test any(c -> red(c) < 1, shaded)
+        try
+            @test all(c -> red(c) == 1 && green(c) == 0, reds(flat(r, r; lighting = false)))
+            @test GR.gr3.getlightparameters() == defaults
+            @test reds(flat(r, r)) == shaded
+            # lights set by the user are kept
+            GR.gr3.setlightparameters(0.6, 0, 0, 1)
+            @test all(c -> red(c) == 1, reds(flat(r, r; lighting = false)))
+            @test GR.gr3.getlightparameters() == (0.6f0, 0.0f0, 0.0f0, 1.0f0)
+        finally
+            ccall(GR.Libdl.dlsym(GR.libGR3_handle[], :gr3_setdefaultlightparameters), Cvoid, ())
+        end
+    end
+    # PythonPlot shades a surface colored by a `fill_z` of its own only
+    haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
+        c = RGB(0.6, 0.4, 0.2)
+        function facecolors(; kw...)
+            pl = surface(r, r, (x, y) -> x + y; fill_z = [sin(x) * sin(y) for y in r, x in r], color = cgrad([c, c]), kw...)
+            show(IOBuffer(), MIME("image/png"), pl)
+            return PythonPlot.pyconvert(Matrix{Float64}, first(pl[1][1][:serieshandle]).get_facecolor())
+        end
+        unlit(colors) = all(row -> isapprox(row, [0.6, 0.4, 0.2, 1]; atol = 0.01), eachrow(colors))
+        @test unlit(facecolors(lighting = false))
+        @test !unlit(facecolors())
     end
 end
 
@@ -3030,8 +3136,9 @@ end
         pl = contour(rand(5, 5); levels = 3)
         contour!(pl, rand(5, 5); levels = 5)
         @test_logs (:warn, r"different levels share a colorbar") match_mode = :any png(pl)
-        @test_logs (:warn, r"transparency not supported") match_mode = :any png(heatmap([1, 2, 4], 1:2, rand(2, 3); fillalpha = 0.5))
+        @test_logs (:warn, r"transparency not supported") match_mode = :any png(heatmap(0:2, 0:1, rand(2, 3); proj = :polar, fillalpha = 0.5))
         for pl in (
+                heatmap([1, 2, 4], 1:2, rand(2, 3); fillalpha = 0.5),
                 heatmap([1, 2, 4], 1:2, rand(2, 3) .+ 1; colorbar_scale = :log10),
                 plot3d(1:3, 1:3, 1:3; annotations = (2, 2, 2, "a")),
                 plot3d(1:3, 1:3, 1:3; xguide = "x", yguide = "y", camera = (-60, 30)),
@@ -3328,5 +3435,16 @@ end
         s, c = confs(; scaling = (lines = 3,))
         @test occursin("lw 6", c) && occursin("set key", s) && occursin("box lw 3", s)
         @test occursin("ps 2.0", last(confs(; scaling = (markers = 2,)))) && occursin("ps 1.0", curves)
+    end
+end
+
+@testset "a `line_z` with too few values says so" begin
+    haskey(TEST_BACKENDS, :GR) && with(:gr) do
+        drawn(pl) = sprint(show, MIME("image/png"), pl)
+        @test_throws "`line_z` has 2 values, too few to color segment 3" drawn(plot(1:6; marker = :o, line_z = [1, 2]))
+        # a value for each segment between the gaps, and for each shape
+        @test drawn(plot(1:6; line_z = 1:5)) isa String
+        @test drawn(plot([1, 2, 3, 4, 5, NaN]; line_z = 1:4)) isa String
+        @test drawn(plot(Shape([0, 1, 1], [0, 0, 1]); line_z = [1])) isa String
     end
 end
