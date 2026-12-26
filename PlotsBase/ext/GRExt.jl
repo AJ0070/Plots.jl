@@ -1168,6 +1168,7 @@ end
 
 # add the colorbar
 function gr_draw_colorbar(cbar::GRColorbar, sp::Subplot, vp::GRViewport)
+    all(isfinite, gr_clims(sp)) || return nothing  # no finite value, so no range to show
     GR.savestate()
     side, horizontal = gr_cbar_side(sp), gr_cbar_horizontal(sp)
     # across the colorbar the window spans the axis limits of the plot, and the ticks go on its outer edge
@@ -1738,17 +1739,21 @@ function gr_plotarea_viewport(sp, w, h, vp_canvas; align = true)
     return vp, leg
 end
 
-function PlotsBase._legend_room(sp::Subplot{GRBackend})
+function PlotsBase._side_room(sp::Subplot{GRBackend}, side)
     unit = gr_unit(sp)
-    room = (0.0, 0.0)
-    # the legend keys scale with the plot area, so measure it again with the room added
+    legend = cbar = (0.0, 0.0)
+    # legend keys and a given colorbar thickness scale with the plot area, so measure again with the room added
     for _ in 1:3
-        w, h = PlotsBase._min_plotarea ./ unit .+ room
+        w, h = PlotsBase._min_plotarea ./ unit .+ legend
         vp = GRViewport(0.0, w, 0.0, h)
         foreach(s -> gr_update_viewport_legend!(vp, s, gr_get_legend_geometry(vp, s)), PlotsBase.twins(sp))
-        room = (w - width(vp), h - height(vp))
+        legend = (w - width(vp), h - height(vp))
+        # GR reserves the colorbar in fractions of the longer side of the figure
+        w, h = PlotsBase._min_plotarea ./ side .+ cbar
+        vp = gr_update_viewport_cbar!(GRViewport(0.0, w, 0.0, h), sp; right_axes = false)
+        cbar = (w - width(vp), h - height(vp))
     end
-    return room .* unit
+    return legend .* unit .+ cbar .* side
 end
 
 # subplots linked on x in the same column, or on y in the same row, share the extent of their plot areas
@@ -3126,8 +3131,10 @@ function gr_draw_surface(series, x, y, z, clims)
         if translucent
             gr_set_transparency(fillcolor, fillalpha)
             GR.surface(x, y, z, d_opt)
-        else
+        elseif series[:lighting]
             GR.gr3.surface(x, y, z, d_opt)
+        else
+            gr3_unlit_surface(x, y, z, d_opt)
         end
     elseif st ≡ :wireframe
         gr_needs_cells(series[:subplot], x, y, z) && return gr_draw_surface_cells(series, x, y, z, clims)
@@ -3166,6 +3173,20 @@ function gr_draw_surface(series, x, y, z, clims)
         gr_polygonmesh3d(series[:subplot], x, y, z, vcat(cns...), facecolor)
     else
         throw(ArgumentError("Not handled !"))  # COV_EXCL_LINE
+    end
+    return nothing
+end
+
+function gr3_unlit_surface(x, y, z, d_opt)
+    lights = GR.gr3.getlightparameters()
+    GR.gr3.setlightparameters(1, 0, 0, 1)
+    GR.gr3.surface(x, y, z, d_opt)
+    # the values gr3 starts with mean that it chooses its lights itself, which setting them would end
+    # (GR.jl has no wrapper for the call that lets it choose again)
+    if lights == (0.2f0, 0.8f0, 0.7f0, 128.0f0)
+        ccall(GR.Libdl.dlsym(GR.libGR3_handle[], :gr3_setdefaultlightparameters), Cvoid, ())
+    else
+        GR.gr3.setlightparameters(lights...)
     end
     return nothing
 end
@@ -3254,6 +3275,30 @@ function gr_interpolated_heatmap(x, xscale, y, yscale, z; n = 400)
     return ix.(xe), iy.(ye), permutedims(reshape(zq, n, n))
 end
 
+# the cell of the edges `e` under each of the samples spread evenly over them
+function gr_cell_samples(e; n = max(1000, 2length(e)))
+    mids = range(first(e), last(e), 2n + 1)[2:2:end]
+    return clamp.(searchsortedlast.(Ref(e), mids; rev = first(e) > last(e)), 1, length(e) - 1)
+end
+
+function gr_draw_uneven_image(sp, x, y, colors)
+    fx, fy = map(l -> scale_inverse_scale_func(sp[l][:scale])[1], (:xaxis, :yaxis))
+    x, y = fx.(x), fy.(y)
+    colors = colors[gr_cell_samples(x), gr_cell_samples(y)]
+    # `drawimage` misplaces images on log axes unless evenly spaced in the data, so this one is drawn in log coordinates
+    scaleop, window = Int(GR.inqscale()), GR.inqwindow()
+    GR.setscale(scaleop & (GR.OPTION_FLIP_X | GR.OPTION_FLIP_Y))
+    xlo, xhi, ylo, yhi = fx(window[1]), fx(window[2]), fy(window[3]), fy(window[4])
+    GR.setwindow(xlo, xhi, ylo, yhi)
+    # nor does it move an image on a flipped axis, which is placed by hand as in `gr_draw_image`
+    x1, x2 = sp[:xaxis][:flip] ? (xlo + xhi - last(x), xlo + xhi - first(x)) : (first(x), last(x))
+    y1, y2 = sp[:yaxis][:flip] ? (ylo + yhi - first(y), ylo + yhi - last(y)) : (last(y), first(y))
+    GR.drawimage(x1, x2, y1, y2, size(colors)..., gr_color.(colors))
+    GR.setwindow(window...)
+    GR.setscale(scaleop)
+    return nothing
+end
+
 # the cells of the edges `e` that overlap `lo..hi`
 function gr_visible_cells(e, lo, hi)
     issorted(e) && isfinite(lo) && isfinite(hi) || return 1:(length(e) - 1)
@@ -3269,7 +3314,10 @@ function gr_draw_heatmap(series, x, y, z, clims, alpha)
         x isa AbstractVector &&
         PlotsBase.is_uniformly_spaced(x) &&
         PlotsBase.is_uniformly_spaced(y)
-    cell_alpha = uniform ? alpha : nothing
+    # only an image takes an alpha, so translucent cells of uneven sizes are sampled onto one
+    as_image = uniform ||
+        !ispolar(series) && x isa AbstractVector && alpha ≢ nothing && any(<(1), alpha)
+    cell_alpha = as_image ? alpha : nothing
     if x isa AbstractVector
         # only the cells within the axis limits are drawn, so nothing relies on clipping
         xr = ispolar(series) ? (1:(length(x) - 1)) : gr_visible_cells(x, gr_x_axislims(sp)...)
@@ -3280,7 +3328,7 @@ function gr_draw_heatmap(series, x, y, z, clims, alpha)
         cell_alpha isa AbstractMatrix && (cell_alpha = cell_alpha[xr, yr])
     end
     w, h = length(x) - 1, length(y) - 1
-    if uniform
+    if as_image
         # For uniformly spaced data use GR.drawimage, which can be
         # much faster than GR.nonuniformcellarray, especially for
         # pdf output, and also supports alpha values.
@@ -3295,7 +3343,11 @@ function gr_draw_heatmap(series, x, y, z, clims, alpha)
         end
         # broadcast, as a loop over the untyped `_z` and `colors` allocates for each cell
         colors .= ifelse.(isnan.(_z), set_RGBA_alpha.(0, colors), colors)
-        GR.drawimage(first(x), last(x), last(y), first(y), w, h, gr_color.(colors))
+        if uniform
+            GR.drawimage(first(x), last(x), last(y), first(y), w, h, gr_color.(colors))
+        else
+            gr_draw_uneven_image(sp, x, y, colors)
+        end
     else
         if any(<(1), something(series[:fillalpha], 1))
             @maxlog_warn "GR: transparency not supported in non-uniform heatmaps. Alpha values ignored."
