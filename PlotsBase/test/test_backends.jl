@@ -806,6 +806,11 @@ end
             red_box(1:5, 0.5:4.5, z; lims..., xflip = true),
             red_box(10 ./ reverse(1:5), 0.5:4.5, reverse(z; dims = 2); lims...),
         )
+        # as it does an image, in the columns of the same cells
+        img = map(v -> v == 1 ? RGB(1.0, 0, 0) : RGB(0.0, 0, 1), z)
+        png(plot(4:7, 1:4, img; lims..., xflip = true), fn)
+        columns = extrema(c -> c[2], findall(c -> red(c) > 0.8 && blue(c) < 0.2, FileIO.load(fn)))
+        @test near(columns, red_box(3.5:7.5, 0.5:4.5, z; lims..., xflip = true)[1:2])
     end
 end
 
