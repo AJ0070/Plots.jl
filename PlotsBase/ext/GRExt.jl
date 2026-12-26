@@ -1168,6 +1168,7 @@ end
 
 # add the colorbar
 function gr_draw_colorbar(cbar::GRColorbar, sp::Subplot, vp::GRViewport)
+    all(isfinite, gr_clims(sp)) || return nothing  # no finite value, so no range to show
     GR.savestate()
     side, horizontal = gr_cbar_side(sp), gr_cbar_horizontal(sp)
     # across the colorbar the window spans the axis limits of the plot, and the ticks go on its outer edge

@@ -1625,7 +1625,7 @@ end
 
 @testset "GR draws the next plot after one that threw while drawing" begin
     with(:gr) do
-        @test_throws ArgumentError sprint(show, MIME("image/svg+xml"), contour(1:3, 1:3, fill(NaN, 3, 3)))
+        @test_throws DomainError sprint(show, MIME("image/svg+xml"), heatmap([-1 -2; -3 -4]; colorbar_scale = :log10))
         @test occursin("<svg", sprint(show, MIME("image/svg+xml"), plot(1:3)))
     end
 end
