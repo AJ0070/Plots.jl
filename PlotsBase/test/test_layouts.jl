@@ -306,6 +306,12 @@ end
     @test minpad(5mm) == (5mm, 5mm, 5mm, 5mm)
 end
 
+@testset "a margin without a unit" begin
+    for margin in (:margin, :left_margin)
+        @test_throws "`$margin` takes lengths" plot(1:3; margin => 10)
+    end
+end
+
 @testset "Negative margins" begin
     # github.com/JuliaPlots/Plots.jl/issues/2817
     mm = PlotsBase.mm
@@ -470,7 +476,10 @@ end
     pl = plot(plot(1:2), plot(1:3), plot(1:4), plot(1:5); layout = (2, 2), plot_title = "t")
     plot!(pl, 1:3; subplot = (2, 1))
     @test length(pl[3].series_list) == 2
-    @test_throws BoundsError plot!(pl, 1:3; subplot = (3, 1))
+    @test_throws "the layout is 2×2, it has no cell in row 3 and column 1" plot!(pl, 1:3; subplot = (3, 1))
+    pl = plot(layout = @layout [a; b c])
+    @test_throws "the layout is 2×1, it has no cell in row 2 and column 2" plot!(pl, 1:3; subplot = (2, 2))
+    @test_throws "no single subplot in row 2 and column 1" plot!(pl, 1:3; subplot = (2, 1))
 end
 
 @testset "Subplots keep 5% of the width of the plot when their padding takes up all of it" begin
@@ -552,6 +561,37 @@ end
     @test edges(pl) ≈ [0.5, 0.9, 0.5, 0.9]
     leader = pl[1].series_list[2]
     @test 3 ≤ leader[:x][end] ≤ 5 && 1 ≤ leader[:y][end] ≤ 5
+end
+
+@testset "an inset in data coordinates takes dates and categories" begin
+    # the rectangle of the inset in the plot area of its parent
+    function rect(data, args...; kw...)
+        pl = plot(args...; kw...)
+        plot!(pl, 1:3; inset = (1, data), subplot = 2)
+        return PlotsBase.inset_rect(pl[2])
+    end
+    same(a, b) = all(f -> isapprox(f(a).value, f(b).value; atol = 1.0e-8), (PlotsBase.left, PlotsBase.top, PlotsBase.width, PlotsBase.height))
+    y = (6, 9)
+    for d in (Date(2020, 1, 1):Day(1):Date(2020, 1, 10), DateTime(2020, 1, 1):Hour(1):DateTime(2020, 1, 1, 9), Time(1):Hour(1):Time(10))
+        @test same(rect((x = (d[2], d[5]), y = y), d, 1:10), rect((x = Dates.value.((d[2], d[5])), y = y), d, 1:10))
+    end
+    cats = ["a", "b", "c", "d"]
+    @test same(rect((x = ("b", "d"), y = y), cats, 7:10), rect((x = (1.5, 3.5), y = y), cats, 7:10))
+
+    # a category the axis does not have is not added to it
+    pl = plot(cats, 7:10)
+    plot!(pl, 1:3; inset = (1, (x = ("a", "z"), y = y)), subplot = 2)
+    @test_throws "\"z\" is not a category of the x axis" PlotsBase.inset_rect(pl[2])
+    @test pl[1][:xaxis][:discrete_values] == cats
+
+    # a lens takes them too
+    d = Date(2020, 1, 1):Day(1):Date(2020, 1, 10)
+    pl = plot(d, 1:10)
+    lens!(pl, [d[2], d[4]], [2, 4]; inset = (1, (x = (d[5], d[9]), y = (2, 6))), subplot = 2)
+    @test same(PlotsBase.inset_rect(pl[2]), rect((x = (d[5], d[9]), y = (2, 6)), d, 1:10))
+    pl = plot(cats, 1:4)
+    lens!(pl, [1, 2], [1, 2]; inset = (1, (x = ("c", "d"), y = (1, 2))), subplot = 2)
+    @test same(PlotsBase.inset_rect(pl[2]), rect((x = (2.5, 3.5), y = (1, 2)), cats, 1:4))
 end
 
 @testset "a palette given to combined plots recolors the automatic colors (#3429)" begin
@@ -718,6 +758,25 @@ end
         plot!(twinx(pl), 3:-1:1)
         @test fit(pl)[1] < 600
         @test fit(plot(1:3; proj = :polar, aspect_ratio = 1, size = (800, :auto))) == (800, 400)
+
+        # GR takes the room of an outer legend from the plot area
+        legends(position) = plot(
+            [plot(1:3; label = "a very long legend label here", legend = position) for _ in 1:4]...; size = :auto,
+        )
+        @test fit(legends(:outerright))[1] > 800
+        @test fit(legends(:outerbottom))[2] > 400
+
+        # GR reserves a tenth of the longer side of the figure for each colorbar, which grows with the figure
+        for (layout, side) in (((3, 4), :right), ((1, 4), :right), ((3, 4), :top))
+            pl = plot([heatmap(rand(4, 4); colorbar = side) for _ in 1:prod(layout)]...; layout, size = :auto)
+            reserved = 0.1 * maximum(fit(pl)) * PlotsBase.px
+            w, h = minimum(sp -> PlotsBase.width(PlotsBase.plotarea(sp)), pl.subplots),
+                minimum(sp -> PlotsBase.height(PlotsBase.plotarea(sp)), pl.subplots)
+            side ≡ :right ? (w -= reserved) : (h -= reserved)
+            @test w > 39.9PlotsBase.mm && h > 29.9PlotsBase.mm
+        end
+        # no size fits ten of them in a row
+        @test fit(plot([heatmap(rand(4, 4)) for _ in 1:10]...; layout = (1, 10), size = :auto))[1] < 4000
 
         # a copy of one plot stays auto, unless given a size
         for size in (:auto, (800, :auto))

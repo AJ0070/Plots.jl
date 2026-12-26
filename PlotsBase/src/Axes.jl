@@ -161,6 +161,10 @@ function Commons.axis_limits(
             lmax ≡ :auto || @maxlog_warn "Invalid max $(letter)limit" lmax
         end
     end
+    # a log radius can't reach 0, so from limits down there it starts at the data, as with `:auto` ones
+    if letter ≡ :y && ispolar(axis.sps[1]) && axis[:scale] in _log_scales && amin ≤ 0 < amax
+        amin = 0 < ex.emin < amax ? ex.emin : amax / 10
+    end
     if amax ≤ amin && isfinite(amin)
         amax = amin + 1.0
     end
@@ -173,8 +177,8 @@ function Commons.axis_limits(
         if axis[:letter] ≡ :x
             amin, amax = 0, 2π
         elseif lims ≡ :auto
-            # widen max radius so ticks dont overlap with theta axis
-            amin, amax = 0, amax + 0.1abs(amax - amin)
+            # widen max radius so ticks dont overlap with theta axis, a log radius starts at the data
+            amin, amax = axis[:scale] in _log_scales ? amin : 0, amax + 0.1abs(amax - amin)
         end
     else
         for m in pairs(chain)  # applied left to right
@@ -229,7 +233,7 @@ function _clip_to_window(g, a, lo, hi, path)
     return gv, av
 end
 
-# the extrema of the points of paths and scatters inside the window of the other axis (and of the segments
+# the extrema of the points of paths, steps and scatters inside the window of the other axis (and of the segments
 # crossing it), the other series counting as a whole
 function fit_visible_extrema(sp, axis, letter)
     win = _visible_window(sp, axis, letter)
@@ -241,9 +245,13 @@ function fit_visible_extrema(sp, axis, letter)
         for series in series_list(sp)
             pa = series.plotattributes
             st = pa[:seriestype]
-            g, a = pa[oletter], pa[letter]
-            if st in (:path, :scatter) && g isa AVec{<:Number} && a isa AVec{<:Number} && length(g) == length(a)
-                gv, av = _clip_to_window(g, a, lo, hi, st ≡ :path)
+            x, y = pa[:x], pa[:y]
+            if st in (:path, :scatter, :steppre, :stepmid, :steppost) &&
+                    x isa AVec{<:Number} && y isa AVec{<:Number} && length(x) == length(y)
+                # a backend with native steps still has the given points
+                st in (:path, :scatter) || ((x, y) = PlotsBase.step_points(st, x, y))
+                g, a = letter ≡ :x ? (y, x) : (x, y)
+                gv, av = _clip_to_window(g, a, lo, hi, st ≢ :scatter)
                 pa = copy(pa)
                 pa[oletter], pa[letter] = gv, av
             end
@@ -278,8 +286,10 @@ function widen_to_aspect_ratio(sp, letter, amin, amax)
 
     if factor > 1
         center = (amin + amax) / 2
-        amin = center + factor * (amin - center)
-        amax = center + factor * (amax - center)
+        lower = center + factor * (amin - center)
+        # a log axis cannot reach zero, so the backend narrows the box of the aspect ratio instead
+        lower > 0 || get_axis(sp, letter)[:scale] ≡ :identity || return amin, amax
+        amin, amax = lower, center + factor * (amax - center)
     end
     return amin, amax
 end
@@ -688,14 +698,8 @@ function Commons.get_ticks(
         dvals = axis[:discrete_values]
         ticks = _transform_ticks(axis[:ticks], axis)
         axis.plotattributes[:optimized_ticks] =
-        if (
-                axis[:letter] ≡ :x &&
-                    ticks isa Symbol &&
-                    ticks ≢ :none &&
-                    !isempty(dvals) &&
-                    ispolar(sp)
-            )
-            collect(0:(π / 4):(7π / 4)), string.(0:45:315)
+        if axis[:letter] ≡ :x && ispolar(sp) && _has_ticks(ticks)
+            PlotsBase.polar_angle_ticks(ticks, formatter)
         else
             cvals = axis[:continuous_values]
             # NOTE: unexpanded, see `expand_limits_to_ticks`
