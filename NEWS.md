@@ -493,6 +493,7 @@
   off at the edge of the plot (#5333)
 - PythonPlot backend: `heatmap(z; c = :blue)` fills the cells with that color, as the other backends do, where the
   cells took the default gradient
+- GR backend: a polar plot with a log radius places it by its log, where it drew the radius linearly under log labels
 - GraphRecipes: `graphplot` draws the loops of self edges with `curves = false`, where only an arrowhead showed
 - StatsPlots: `corrplot` and `cornerplot` color the points by group when given a `group`, and by a vector with one color
   per row passed as `markercolor`, where they colored them by the correlation, or turned the vector into a gradient.
