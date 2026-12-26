@@ -187,6 +187,31 @@ end
     end
 end
 
+@testset "PythonPlot takes positive color limits on a log color scale" begin
+    haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
+        x, y = 1:4, 1:3
+        z = [10.0i + j for j in y, i in x]
+        z[1, 1], z[1, 2] = 0, -1
+        function limits(f, args...; kw...)
+            pl = f(args...; colorbar_scale = :log10, kw...)
+            PlotsBase.prepare_output(pl)
+            pl.o.canvas.draw()
+            return PythonPlot.pyconvert(Tuple, pl.o.axes[-1].get_ylim())  # of the colorbar
+        end
+        positive = (12.0, 43.0)
+        @test all(limits(heatmap, x, y, z) .≈ positive)
+        @test all(limits(surface, x, y, z) .≈ positive)
+        @test first(limits(contourf, x, y, z)) > 0  # spans whole decades
+        @test all(limits(heatmap, x, y, z; clims = (0, 200)) .≈ (12, 200))
+        @test all(limits(heatmap, x, y, z; clims = (-10, -1)) .≈ positive)
+        lo, hi = limits(histogram2d, 1:9, 1:9; seriestype = :hexbin, clims = (0, 200))
+        @test lo > 0 && hi ≈ 200
+        @test all(limits(heatmap, x, y, fill(0.25, 3, 4)) .≈ (0.125, 0.5))
+        @test_throws DomainError limits(heatmap, x, y, -abs.(z))
+        @test_nowarn PlotsBase.prepare_output(plot(1:3; colorbar_scale = :log10))
+    end
+end
+
 @testset "PythonPlot draws a rasterized series as an image in vector files (#4667)" begin
     haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
         svg(pl) = sprint(show, MIME("image/svg+xml"), pl)
@@ -243,6 +268,20 @@ end
     end
 end
 
+@testset "PythonPlot draws a filled 3D contour, and one without lines to extrude" begin
+    haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
+        x = 1:5
+        render(f; kw...) = (pl = plot(x, x, f; seriestype = :contour3d, kw...); sprint(show, MIME("image/png"), pl); pl)
+        # the lines and the bands between them
+        @test length(render(+; fill = true).series_list[1][:serieshandle]) == 2
+        @test length(render(+; fill = true, levels = [4, 6]).series_list[1][:serieshandle]) == 2
+        for fill in (false, true)
+            @test length(render((x, y) -> 1; fill).series_list[1][:serieshandle]) == 1 + fill
+        end
+        @test length(render(+; levels = [20, 30]).series_list[1][:serieshandle]) == 1
+    end
+end
+
 @testset "PythonPlot draws the colorbar of a polar plot next to its circle" begin
     haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
         θ = 0:0.1:2π
@@ -285,6 +324,19 @@ end
     end
 end
 
+@testset "PythonPlot cuts the cells of a polar heatmap at its radial limits" begin
+    haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
+        θ, z = range(0, 1.75π, 8), reshape(1:32, 4, 8)
+        for (r, kw, lims) in ((1:4, (ylims = (1, 3),), (1, 3)), (1:4, (ylims = (1, 3), yflip = true), (1, 3)), (0:3, (;), (0, 3.5)), (1:4, (ylims = (1.2, 3), interpolate = true), (1.2, 3)))
+            pl = heatmap(θ, r, z; proj = :polar, kw...)
+            PlotsBase.prepare_output(pl)
+            corners = pl[1].o.collections[0].get_coordinates()
+            radii = PythonPlot.pyconvert(Array{Float64}, corners)[:, :, 2]
+            @test extrema(radii) == lims
+        end
+    end
+end
+
 @testset "PythonPlot draws a surface colored by fill_z and a heatmap of categories" begin
     haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
         r = 1:5
@@ -293,6 +345,38 @@ end
         colors = PythonPlot.pyconvert(Matrix{Float64}, first(pl[1][1][:serieshandle]).get_facecolor())
         @test size(colors, 1) == 16 && !allequal(eachrow(colors))
         @test show(IOBuffer(), MIME("image/png"), heatmap(["a" "b"; "b" "c"])) ≡ nothing
+    end
+end
+
+@testset "PythonPlot draws contours of scattered points (#2290)" begin
+    haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
+        x, y = [sin(3i) for i in 1:50], [cos(7i) for i in 1:50]
+        z = x .^ 2 .+ y .^ 2
+        z[5] = x[9] = NaN  # such points are left out
+        for f in (contour, contourf, contour3d)
+            pl = f(x, y, z; levels = [0.5, 1.0])
+            @test show(devnull, MIME("image/png"), pl) isa Nothing
+            @test PythonPlot.pyconvert(Vector{Float64}, first(pl[1][1][:serieshandle]).levels) == [0.5, 1.0]
+        end
+        @test show(devnull, MIME("image/png"), contourf(x, y, z; levels = [0.5])) isa Nothing
+    end
+end
+
+@testset "PythonPlot draws a filled contour without a warning" begin
+    haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
+        warnings = PythonPlot.pyimport("warnings")
+        recorder = warnings.catch_warnings(record = true)
+        caught = recorder.__enter__()
+        try
+            warnings.simplefilter("always")
+            pl = contourf([i^2 + j^2 for i in -4:4, j in -4:4]; label = "bowl", legend = true)
+            plot!(pl, 1:9; label = "line")
+            @test show(devnull, MIME("image/png"), pl) isa Nothing
+            @test !any(w -> occursin("not used by contour", string(w.message)), caught)
+            @test [string(t.get_text()) for t in pl[1].o.get_legend().get_texts()] == ["line"]
+        finally
+            recorder.__exit__(nothing, nothing, nothing)
+        end
     end
 end
 
@@ -455,6 +539,25 @@ end
         png(pl, fn)
         img = load(fn)
         @test 0.4 < minimum(c -> Float64(Gray(c)), img[:, size(img, 2) ÷ 2]) < 0.6
+    end
+end
+
+@testset "PythonPlot draws no contour line where the data is flat at its minimum" begin
+    haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
+        # the number of points of the line of each level
+        function points(z; kw...)
+            pl = contour(z; kw...)
+            PlotsBase.prepare_output(pl)
+            return [length(p.vertices) for p in pl[1].o.collections[0].get_paths()]
+        end
+        z = [max(i - 5, 0) for i in 1:10, j in 1:10]
+        for kw in ((;), (; levels = 4), (; fill = true))
+            n = points(z; kw...)
+            @test n[1] == 0 && any(>(0), n)
+        end
+        # given levels are drawn as they are
+        @test points(z; levels = [0, 2])[1] > 0
+        @test all(>(0), points([i - 5 for i in 1:10, j in 1:10]; levels = 3)[2:(end - 1)])
     end
 end
 
@@ -887,9 +990,17 @@ end
         @test png(; fillalpha = fill(0.4, 2, 3), colorbar = false) == png(; fillalpha = 0.4, colorbar = false)
     end
     haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
-        pl = heatmap(z; interpolate = true, fillalpha = a)
-        show(IOBuffer(), MIME("image/png"), pl)
-        alpha = PythonPlot.pyconvert(Array, only(pl[1][1][:serieshandle]).get_alpha())
+        cells(x) = begin
+            pl = heatmap(x, 1:2, z; interpolate = true, fillalpha = a)
+            show(IOBuffer(), MIME("image/png"), pl)
+            only(pl[1][1][:serieshandle])
+        end
+        # an image, as the edges of translucent gouraud triangles show
+        image = cells(1:3)
+        @test PythonPlot.pyconvert(Tuple, image.get_extent()) == (0.5, 3.5, 0.5, 2.5)
+        @test PythonPlot.pyconvert(Array, image.get_alpha()) == a
+        # which only takes evenly spaced cells
+        alpha = PythonPlot.pyconvert(Array, cells([1, 2, 4]).get_alpha())
         @test size(alpha) == (5, 7)
         @test alpha[2, 2] == 1 && alpha[4, 6] == 0.2
     end
@@ -1863,6 +1974,26 @@ end
     end
 end
 
+@testset "GR colors a surface by its `fill_z`" begin
+    with(:gr) do
+        fills(args...; kw...) = Set(
+            m.match for m in eachmatch(
+                    r"fill=\"#\w+\"",
+                    sprint(show, MIME("image/svg+xml"), surface(args...; colorbar = false, camera = (0, 90), kw...)),
+                )
+        )
+        x, y, z = 1:4, 1:3, zeros(3, 4)
+        X, Y = [i for j in y, i in x], [j for j in y, i in x]
+        for grid in ((x, y), (X, Y))
+            one = length(fills(grid..., z; fill_z = zero(z), clims = (0, 4)))
+            @test length(fills(grid..., z; fill_z = X, clims = (0, 4))) == one + 2
+            @test length(fills(grid..., z; fill_z = Y, clims = (0, 4))) == one + 1
+            # cells without a color are left out
+            @test length(fills(grid..., z; fill_z = fill(NaN, 3, 4), clims = (0, 4))) == one - 1
+        end
+    end
+end
+
 @testset "GR colors a surface on a log z axis by the scale of its colorbar" begin
     with(:gr) do
         GRExt = Base.get_extension(PlotsBase, :GRExt)
@@ -2409,6 +2540,43 @@ end
     end
 end
 
+@testset "PythonPlot draws a log plot with an aspect ratio a second time" begin
+    haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
+        pl = plot(1:100, 1:100; aspect_ratio = :equal, xscale = :log10, yscale = :log10)
+        drawn() = (
+            show(devnull, MIME("image/png"), pl);
+            PythonPlot.pyconvert(NTuple{4, Float64}, pl[1].o.get_position(original = false).bounds)
+        )
+        first_box = drawn()
+        @test all(isapprox.(drawn(), first_box; atol = 1.0e-3))
+    end
+end
+
+@testset "contour labels scale with the fonts" begin
+    z = [x + y for x in 1:10, y in 1:10]
+    labelled(; kw...) = contour(1:10, 1:10, z; contour_labels = true, kw...)
+    haskey(TEST_BACKENDS, :PGFPlotsX) && with(:pgfplotsx) do
+        tex(; kw...) = (pl = labelled(; kw...); PlotsBase.prepare_output(pl); sprint(PGFPlotsX.print_tex, pl.o.the_plot))
+        @test !occursin("contour label style", tex())
+        for kw in ((scaling = (fonts = 2,),), (thickness_scaling = 2,))
+            @test occursin(r"contour label style=\{\s*every node/\.append style=\{\s*scale=\{2", tex(; kw...))
+        end
+    end
+    haskey(TEST_BACKENDS, :PlotlyJS) && with(:plotlyjs) do
+        contours(; kw...) = only(PlotsBase.plotly_series(labelled(; kw...)))[:contours]
+        @test !haskey(contours(), :labelfont)
+        @test contours(scaling = (fonts = 2,))[:labelfont][:size] == 24
+    end
+    haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
+        function fontsize(; kw...)
+            pl = labelled(; kw...)
+            PlotsBase.prepare_output(pl)
+            return PythonPlot.pyconvert(Float64, pl[1].o.texts[0].get_fontsize())
+        end
+        @test fontsize(scaling = (fonts = 2,)) == fontsize(thickness_scaling = 2) == 2fontsize()
+    end
+end
+
 @testset "PythonPlot colorbar spans a plot with a numeric aspect ratio" begin
     haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
         bounds(ax) = PythonPlot.pyconvert(NTuple{4, Float64}, ax.get_position(original = false).bounds)
@@ -2422,6 +2590,23 @@ end
             @test all(isapprox.(bar[[i, i + 2]], plot_area[[i, i + 2]]; atol = 1.0e-6))
             gap = max(bar[j] - plot_area[j] - plot_area[j + 2], plot_area[j] - bar[j] - bar[j + 2])
             @test 0 < gap < 0.1
+        end
+    end
+end
+
+@testset "PythonPlot colorbar spans a plot with an aspect ratio on a log axis" begin
+    haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
+        bounds(ax) = PythonPlot.pyconvert(NTuple{4, Float64}, ax.get_position(original = false).bounds)
+        x = 10 .^ range(0, 2, 10)
+        drawn(; kw...) = (pl = scatter(x, x; marker_z = x, kw...); PlotsBase.prepare_output(pl); pl.o.canvas.draw(); pl)
+        for side in (:right, :top), ratio in (:equal, 2), scales in ((xscale = :log10,), (yscale = :log10,), (xscale = :log10, yscale = :log2))
+            alone = bounds(drawn(; aspect_ratio = ratio, colorbar = false, scales...)[1].o)
+            pl = drawn(; aspect_ratio = ratio, colorbar = side, scales...)
+            plot_area, bar = bounds(pl[1].o), bounds(pl[1].attr[:cbar_ax])
+            @test plot_area[3] / plot_area[4] ≈ alone[3] / alone[4] rtol = 1.0e-3
+            i, j = side === :right ? (2, 1) : (1, 2)
+            @test all(isapprox.(bar[[i, i + 2]], plot_area[[i, i + 2]]; atol = 1.0e-6))
+            @test 0 < bar[j] - plot_area[j] - plot_area[j + 2] < 0.1
         end
     end
 end
@@ -3167,5 +3352,16 @@ end
         s, c = confs(; scaling = (lines = 3,))
         @test occursin("lw 6", c) && occursin("set key", s) && occursin("box lw 3", s)
         @test occursin("ps 2.0", last(confs(; scaling = (markers = 2,)))) && occursin("ps 1.0", curves)
+    end
+end
+
+@testset "a `line_z` with too few values says so" begin
+    haskey(TEST_BACKENDS, :GR) && with(:gr) do
+        drawn(pl) = sprint(show, MIME("image/png"), pl)
+        @test_throws "`line_z` has 2 values, too few to color segment 3" drawn(plot(1:6; marker = :o, line_z = [1, 2]))
+        # a value for each segment between the gaps, and for each shape
+        @test drawn(plot(1:6; line_z = 1:5)) isa String
+        @test drawn(plot([1, 2, 3, 4, 5, NaN]; line_z = 1:4)) isa String
+        @test drawn(plot(Shape([0, 1, 1], [0, 0, 1]); line_z = [1])) isa String
     end
 end
