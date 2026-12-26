@@ -136,11 +136,16 @@ for comp in (:line, :fill, :marker)
             c = series[$Symbol($compcolor)]  # series[:linecolor], series[:fillcolor], series[:markercolor]
             z = series[$Symbol($comp_z)]  # series[:line_z], series[:fill_z], series[:marker_z]
             # an empty series has no value to take its color from
-            z ≢ nothing && isempty(z) && return get(Commons.get_gradient(c), 0)
+            z ≢ nothing && isempty(z) && isempty(series[:y]) && return get(Commons.get_gradient(c), 0)
             return if z ≡ nothing
                 isa(c, PlotUtils.ColorGradient) ? c : PlotUtils.plot_color(_cycle(c, i))
             else
                 grad = Commons.get_gradient(c)
+                if z isa AbstractArray && !checkbounds(Bool, z, i)
+                    ArgumentError(
+                        "`$($(QuoteNode(comp_z)))` has $(length(z)) values, too few to color segment $i"
+                    ) |> throw
+                end
                 if s ≡ :identity
                     get(grad, z[i], (cmin, cmax))
                 else
