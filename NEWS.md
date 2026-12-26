@@ -311,6 +311,8 @@
   where both took the `fillalpha`, as of a line with a faint `fillrange`
 - The inset of `lens!` draws a series with `permute` as the parent plot does, where `x` and `y` were swapped back, so
   that the bars of a permuted `bar` or a `gantt` were missing or upright
+- GR backend: an inset which reaches outside the figure, as one in data coordinates beyond the limits, is left out with
+  a warning, where it was drawn over the other subplots
 - The inset of `lens!` on a plot with units has no guides, as on other plots, where the units were written over the
   parent
 - PGFPlotsX backend: a categorical gradient shows all of its colors, with bands of the right widths on the colorbar,

@@ -3438,6 +3438,17 @@ end
     end
 end
 
+@testset "GR leaves out an inset outside the figure" begin
+    haskey(TEST_BACKENDS, :GR) && with(:gr) do
+        drawn(pl) = sprint(show, MIME("image/png"), pl)
+        for inset in ((1, (x = (8, 12), y = (6, 9))), (1, (x = (12, 15), y = (6, 9))), (1, bbox(0.8, 0.3, 0.4, 0.3)))
+            pl = plot(1:10)
+            plot!(pl, 1:10; inset, subplot = 2)
+            @test (@test_logs (:warn, r"outside the figure") match_mode = :any drawn(pl)) == drawn(plot(1:10))
+        end
+    end
+end
+
 @testset "a `line_z` with too few values says so" begin
     haskey(TEST_BACKENDS, :GR) && with(:gr) do
         drawn(pl) = sprint(show, MIME("image/png"), pl)
