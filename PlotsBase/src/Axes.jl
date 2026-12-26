@@ -272,9 +272,9 @@ function has_own_limits(sp, letter)
 end
 
 # the subplots in the same column (on x) or row (on y) as `sp`, linked to it, which narrow their plot area to the
-# aspect ratio of their own limits, so that `sp` has to narrow its own to match
+# aspect ratio of their own limits, so that `sp`, with none of its own, has to narrow its own to match
 function narrowed_links(sp, letter)
-    PlotsBase.istwin(sp) && return []
+    (PlotsBase.istwin(sp) || PlotsBase.has_aspect(sp)) && return []
     f, g = letter ≡ :x ? (PlotsBase.left, PlotsBase.right) : (PlotsBase.top, PlotsBase.bottom)
     pa = PlotsBase.plotarea(sp)
     return filter(get_axis(sp, letter).sps) do s

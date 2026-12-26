@@ -1772,7 +1772,6 @@ function PlotsBase._before_layout_calcs(plt::Plot{PythonPlotBackend})
         if Bool(ax != y_ax_link)  # twiny
             ax.sharex(x_ax_link)
         end
-        _py_match_narrowed_links!(sp)
     end  # for sp in pl.subplots
     return _py_drawfig(fig)
 end
@@ -2162,6 +2161,7 @@ function PlotsBase._update_plot_object(plt::Plot{PythonPlotBackend})
 
         # ax.set_position signature: `[left, bottom, width, height]`
         bbox_to_pcts(sp.plotarea, figw, figh) |> ax.set_position
+        _py_match_narrowed_links!(sp)
         leg = ax.get_legend()
         if (side = _py_outer_legend_side(sp)) ≢ nothing && !pyisnone(leg)
             x, y = _py_outer_legend_anchor(sp, side)
