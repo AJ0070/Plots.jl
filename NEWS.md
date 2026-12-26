@@ -218,6 +218,8 @@
   colorbar standing for it (#4187)
 
 ### Fixed
+- Plotly and PlotlyJS backends: the y label of a `twinx` axis stays clear of the subplot to the right, where it was
+  drawn over it
 - PythonPlot backend: a `contour` with a number of levels draws no line at the minimum of the data, where a 2D
   `density(x, y)` showed triangles and lines in the empty corners, traced through its rounding noise
 - An inset in data coordinates, of `plot!` or of `lens!`, takes dates, categories and quantities as its axes do, as
