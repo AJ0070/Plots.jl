@@ -1779,6 +1779,13 @@ function gr_display(sp::Subplot{GRBackend}, w, h, vp_canvas::GRViewport)
     vp_sp = gr_viewport_from_bbox(sp, bbox(sp), w, h, vp_canvas)
     vp_plt, leg = gr_plotarea_viewport(sp, w, h, vp_canvas)
 
+    # GR keeps the last viewport when given one outside its unit square, and draws over that subplot
+    edges = (vp_plt.xmin, vp_plt.xmax, vp_plt.ymin, vp_plt.ymax)
+    if sp ∈ sp.plt.inset_subplots && !all(v -> -1.0e-6 ≤ v ≤ 1 + 1.0e-6, edges)
+        @maxlog_warn "GR cannot draw an inset which reaches outside the figure, it is left out"
+        return nothing
+    end
+
     # fill in the plot area background
     gr_fill_plotarea(sp, vp_plt)
 
