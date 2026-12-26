@@ -348,6 +348,20 @@ end
     end
 end
 
+@testset "PythonPlot draws contours of scattered points (#2290)" begin
+    haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
+        x, y = [sin(3i) for i in 1:50], [cos(7i) for i in 1:50]
+        z = x .^ 2 .+ y .^ 2
+        z[5] = x[9] = NaN  # such points are left out
+        for f in (contour, contourf, contour3d)
+            pl = f(x, y, z; levels = [0.5, 1.0])
+            @test show(devnull, MIME("image/png"), pl) isa Nothing
+            @test PythonPlot.pyconvert(Vector{Float64}, first(pl[1][1][:serieshandle]).levels) == [0.5, 1.0]
+        end
+        @test show(devnull, MIME("image/png"), contourf(x, y, z; levels = [0.5])) isa Nothing
+    end
+end
+
 @testset "PythonPlot draws a filled contour without a warning" begin
     haskey(TEST_BACKENDS, :PythonPlot) && with(:pythonplot) do
         warnings = PythonPlot.pyimport("warnings")
@@ -3300,5 +3314,16 @@ end
         s, c = confs(; scaling = (lines = 3,))
         @test occursin("lw 6", c) && occursin("set key", s) && occursin("box lw 3", s)
         @test occursin("ps 2.0", last(confs(; scaling = (markers = 2,)))) && occursin("ps 1.0", curves)
+    end
+end
+
+@testset "a `line_z` with too few values says so" begin
+    haskey(TEST_BACKENDS, :GR) && with(:gr) do
+        drawn(pl) = sprint(show, MIME("image/png"), pl)
+        @test_throws "`line_z` has 2 values, too few to color segment 3" drawn(plot(1:6; marker = :o, line_z = [1, 2]))
+        # a value for each segment between the gaps, and for each shape
+        @test drawn(plot(1:6; line_z = 1:5)) isa String
+        @test drawn(plot([1, 2, 3, 4, 5, NaN]; line_z = 1:4)) isa String
+        @test drawn(plot(Shape([0, 1, 1], [0, 0, 1]); line_z = [1])) isa String
     end
 end

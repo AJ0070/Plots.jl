@@ -218,9 +218,6 @@
   colorbar standing for it (#4187)
 
 ### Fixed
-- A subplot with limits of its own keeps them when linked and narrows the plot areas linked to it to match, where a
-  line linked to a `spy` got wider limits than the matrix, and where Plotly ignored the aspect ratio of the first of
-  several subplots (#1407)
 - PythonPlot backend: a `contour` with a number of levels draws no line at the minimum of the data, where a 2D
   `density(x, y)` showed triangles and lines in the empty corners, traced through its rounding noise
 - An inset in data coordinates, of `plot!` or of `lens!`, takes dates, categories and quantities as its axes do, as
@@ -383,6 +380,8 @@
   PGFPlotsX and Plotly, categories included, where only GR axes did: a GR colorbar and polar plot threw, as did a
   PythonPlot colorbar, and the others kept the labels. A GR colorbar also draws `:latex` and other math labels as math,
   where it showed their dollars or, with a command such as `\times`, drew none
+- PythonPlot backend: `contour`, `contourf` and `contour3d` draw scattered points given as three vectors, where
+  matplotlib threw that `z` must be 2D (#2290)
 - a `palette` colors the levels of a `contour`, `contour3d`, `heatmap` or `surface` as categories, as on GR, where
   PGFPlotsX failed on these and PythonPlot on contours
 - PGFPlotsX draws a `surface` of vectors whose points form a grid in any order, or a sheared one listed line by line,
@@ -413,6 +412,8 @@
 - `@df` labels the series of a vector of columns with their names in a call without `group`, as with the matrix
   `[:a :b]`, so that `@df t corrplot([:a, :b])` names its panels, where they were unnamed
 - `spy` keeps a given `aspect_ratio`, as `:none` to fill the plot area, where it forced it to 1 (#1407)
+- A `line_z`, `fill_z` or `marker_z` with too few values says so, as ``"`line_z` has 2 values, too few to color
+  segment 3"``, where drawing the plot threw a `BoundsError`
 - Plotly and PlotlyJS fill shapes and paths on polar plots, so that `fill_z` shows, where they were left unfilled
 - StatsPlots: `groupedbar` with a `group` keeps the error bars of a matrix `y` with their bars when `yerror` is a matrix
   of the size of `y`, where they stayed in the order of the columns while the groups were sorted (#5423)
@@ -432,6 +433,9 @@
 - GR backend: a long `x` tick label next to the edge of the figure, as a date on the last tick, is moved inwards, where it
   was cut off
 - A row of `text(...)` titles or guides, one per subplot, sets each subplot's title and font, where it errored
+- A subplot with limits of its own keeps them when linked and narrows the plot areas linked to it to match, where a
+  line linked to a `spy` got wider limits than the matrix, and where Plotly ignored the aspect ratio of the first of
+  several subplots (#1407)
 - PGFPlotsX backend: the radial axis of a polar plot starts at its lower limit, as in the other backends, where the
   center stayed at radius 0 and a lower limit above 0 cut a hole (#1244)
 - UnicodePlots draws `plot_title`, `plot_xlabel` and `plot_ylabel` as text next to a grid of subplots, where
@@ -554,6 +558,8 @@
   legend is but stays when the legend is hidden, so `colorbar = false` hides it (#2756)
 - PythonPlot backend: an image of `Gray` pixels is drawn when ColorVectorSpace is loaded, as with Images.jl, where
   matplotlib got an array of colors rather than numbers and threw
+- PGFPlotsX backend: `contour`, `contourf` and `contour3d` leave a hole at the `NaN` values of `z`, where the lines
+  were missing and the filled contours were torn into slivers
 - PythonPlot backend: `contour` and `contourf` with `clims` and a number of `levels` spread them over `clims`, as GR
   does, where matplotlib spread them over the data, so the colorbar ran past `clims`
 - A legend position given as a NamedTuple, as `legend = (at = (0.5, 0.5), anchor = "north")`, is kept as it is for the
