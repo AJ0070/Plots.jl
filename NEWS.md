@@ -218,6 +218,8 @@
   colorbar standing for it (#4187)
 
 ### Fixed
+- An empty series with `line_z`, `marker_z` or `fill_z`, as in the first frame of an animation, draws, where GR,
+  PythonPlot and Plotly could throw a `BoundsError`
 - PythonPlot backend: a `contour` with a number of levels draws no line at the minimum of the data, where a 2D
   `density(x, y)` showed triangles and lines in the empty corners, traced through its rounding noise
 - An inset in data coordinates, of `plot!` or of `lens!`, takes dates, categories and quantities as its axes do, as

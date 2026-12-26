@@ -3302,3 +3302,14 @@ end
         @test occursin("ps 2.0", last(confs(; scaling = (markers = 2,)))) && occursin("ps 1.0", curves)
     end
 end
+
+@testset "an empty series with a `line_z` draws" begin
+    for backend in values(TEST_BACKENDS)
+        with(backend) do
+            pl = plot(Float64[]; line_z = Float64[], label = "a")
+            plot!(pl, 1:3; label = "b")
+            mime = backend ≡ :unicodeplots ? "text/plain" : "image/png"
+            @test sprint(show, MIME(mime), pl) isa String
+        end
+    end
+end
