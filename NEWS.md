@@ -218,6 +218,9 @@
   colorbar standing for it (#4187)
 
 ### Fixed
+- A subplot with limits of its own keeps them when linked and narrows the plot areas linked to it to match, where a
+  line linked to a `spy` got wider limits than the matrix, and where Plotly ignored the aspect ratio of the first of
+  several subplots (#1407)
 - PythonPlot backend: a `contour` with a number of levels draws no line at the minimum of the data, where a 2D
   `density(x, y)` showed triangles and lines in the empty corners, traced through its rounding noise
 - An inset in data coordinates, of `plot!` or of `lens!`, takes dates, categories and quantities as its axes do, as

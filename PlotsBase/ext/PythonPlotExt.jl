@@ -1772,8 +1772,35 @@ function PlotsBase._before_layout_calcs(plt::Plot{PythonPlotBackend})
         if Bool(ax != y_ax_link)  # twiny
             ax.sharex(x_ax_link)
         end
+        _py_match_narrowed_links!(sp)
     end  # for sp in pl.subplots
     return _py_drawfig(fig)
+end
+
+# give `sp` the width or height of the subplots linked to it which their aspect ratio narrows
+function _py_match_narrowed_links!(sp)
+    xs, ys = map(letter -> PlotsBase.Axes.narrowed_links(sp, letter), (:x, :y))
+    isempty(xs) && isempty(ys) && return
+    ax = sp.o
+    locator = ax.get_axes_locator()  # the divider of a colorbar
+    matched = (_, renderer) -> begin
+        bb = PythonCall.pyis(locator, PythonCall.pybuiltins.None) ? ax.get_position(original = true) :
+            locator(ax, renderer)
+        x, y, w, h = PythonCall.pyconvert(NTuple{4, Float64}, bb.bounds)
+        for (s, along_x) in Iterators.flatten((zip(xs, Iterators.repeated(true)), zip(ys, Iterators.repeated(false))))
+            # the other one may not be drawn yet, narrow it here
+            other = s.o.get_axes_locator()
+            s.o.apply_aspect(PythonCall.pyis(other, PythonCall.pybuiltins.None) ? nothing : other(s.o, renderer))
+            ox, oy, ow, oh = PythonCall.pyconvert(NTuple{4, Float64}, s.o.get_position(original = false).bounds)
+            if along_x
+                x, w = max(x, ox), min(x + w, ox + ow) - max(x, ox)
+            else
+                y, h = max(y, oy), min(y + h, oy + oh) - max(y, oy)
+            end
+        end
+        mpl.transforms.Bbox.from_bounds(x, y, w, h)
+    end
+    return ax.set_axes_locator(PythonCall.pyfunc(matched))
 end
 
 expand_padding!(padding, bb, plotbb) =
